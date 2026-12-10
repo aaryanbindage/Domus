@@ -58,6 +58,32 @@ export async function sealAccessFile({ pkcs8, publicKey, keyId, account, passpor
   ].join('\n');
 }
 
+/** The Passport header isn't encrypted, so the number can be filled in once the server assigns it. */
+export const withPassportNo = (fileText, passportNo) => fileText.replace(/^Passport: .*$/m, `Passport: ${passportNo}`);
+
+// ---------------------------------------------------------------- unsaved .access file
+// From just before the server records a new key until the citizen confirms they saved the file,
+// the sealed file is kept in this browser. It's the same password-encrypted text they download.
+// So a reload (or a lost response) while issuing can't leave them a citizen whose key never
+// reached them: the passport page offers the download again, then this copy is deleted.
+const PENDING = 'nation.pendingAccess';
+export function savePendingAccess(account, keyId, fileText) {
+  try { localStorage.setItem(PENDING, JSON.stringify({ account: account.toLowerCase(), keyId, fileText })); } catch { /* storage blocked */ }
+}
+function readPendingAccess() {
+  try { return JSON.parse(localStorage.getItem(PENDING) || 'null'); } catch { return null; }
+}
+export function clearPendingAccess() { try { localStorage.removeItem(PENDING); } catch { /* storage blocked */ } }
+/** The kept file, if the server has recorded its key as this user's current key. */
+export function pendingAccessFor(u) {
+  const p = readPendingAccess();
+  if (!p || !u || p.account !== u.username.toLowerCase()) return null;
+  if (u.status === 'citizen' && u.keyId === p.keyId) return p;
+  // The server has a different key and isn't waiting for a new one: this copy can never be used.
+  if (u.status === 'citizen' && u.keyReissue !== 'allowed') clearPendingAccess();
+  return null;
+}
+
 export function parseAccessFile(text) {
   const t = String(text).replace(/\r/g, '');
   const start = t.indexOf(BEGIN); const end = t.indexOf(END);

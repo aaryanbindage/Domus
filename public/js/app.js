@@ -2,6 +2,7 @@ import { html, mount, icon, toast, num, avatar, go } from './ui.js';
 import { api, ApiError } from './api.js';
 import { state, refreshMe, onMe, user, nation, isCitizen, isOfficial, elevated } from './store.js';
 import { forgetAccessKey } from './secure.js';
+import { pendingAccessFor } from './accesskey.js';
 
 // [path pattern, module, export, options]
 const ROUTES = [
@@ -166,5 +167,7 @@ setInterval(() => { refreshHeader(); }, 30000);
 
 (async () => {
   try { await refreshMe(); } catch { state.me = { user: null }; }
+  // A new .access key that was never saved: send them back to download it, from any page.
+  if (pendingAccessFor(user()) && parseHash().path !== '/passport') { go('/passport'); return; }
   route();
 })();

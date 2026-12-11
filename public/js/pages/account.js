@@ -1,7 +1,8 @@
 import { html, mount, icon, toast, handleForm, go, fmtDate, fmtDateTime, num, until, confirmBox, modal } from '../ui.js';
 import { api } from '../api.js';
 import { state, refreshMe, user, nation } from '../store.js';
-import { generateKeyPair, sealAccessFile, unlockAccessFile, signChallenge, downloadText, passportSvgToPng } from '../accesskey.js';
+import { generateKeyPair, sealAccessFile, unlockAccessFile, signChallenge, downloadText, passportSvgToPng,
+  withPassportNo, savePendingAccess, pendingAccessFor, clearPendingAccess } from '../accesskey.js';
 import { aurumWallet, linkProof } from '../aurum.js';
 import { accessOp, passportCheck, describe } from '../secure.js';
 
@@ -235,6 +236,9 @@ export async function passport(view) {
   const u = user();
   if (!u) return go('/login?next=/passport');
   if (!['approved', 'citizen'].includes(u.status)) return go('/apply');
+  // The key was issued but the page was reloaded or closed before the file was saved: offer it again.
+  const pending = pendingAccessFor(u);
+  if (pending) return showKeyDownload(view, withPassportNo(pending.fileText, u.passportNo), { passportNo: u.passportNo, resumed: true });
   if (u.status === 'approved' || u.keyReissue === 'allowed') return issueFlow(view, u.status === 'citizen');
   const n = nation();
   const svgUrl = `/api/account/passport.svg?v=${u.passportVersion}`;
@@ -298,14 +302,26 @@ function issueFlow(view, reissue) {
       <button class="btn gold lg" type="submit">${icon('key')} Generate key &amp; issue my passport</button>
     </form>
   </div>`));
+  // Leaving now would lose the key: the server may record it (and make this account a citizen)
+  // before the minting finishes and the download appears.
+  const leaveWarning = (e) => { e.preventDefault(); e.returnValue = ''; };
   handleForm(view.querySelector('[data-form]'), async ({ password }) => {
-    const kp = await generateKeyPair();
-    const w = aurumWallet(kp.pkcs8);
-    const chainProof = await linkProof(w, n.name, u.username, kp.keyId);
-    const r = await api.post('/api/account/passport/issue', { password, publicKey: kp.publicKey, chainAddress: w.address, chainProof });
-    const fileText = await sealAccessFile({ ...kp, account: u.username, passportNo: r.passportNo, nation: n.name, password });
-    await refreshMe();
-    showKeyDownload(view, fileText, r);
+    window.addEventListener('beforeunload', leaveWarning);
+    try {
+      const kp = await generateKeyPair();
+      const w = aurumWallet(kp.pkcs8);
+      const chainProof = await linkProof(w, n.name, u.username, kp.keyId);
+      // Sealed and kept before the server records the key, so a reload from here on resumes at the download.
+      let fileText = await sealAccessFile({ ...kp, account: u.username, passportNo: u.passportNo || 'pending', nation: n.name, password });
+      savePendingAccess(u.username, kp.keyId, fileText);
+      const r = await api.post('/api/account/passport/issue', { password, publicKey: kp.publicKey, chainAddress: w.address, chainProof });
+      fileText = withPassportNo(fileText, r.passportNo);
+      savePendingAccess(u.username, kp.keyId, fileText);
+      await refreshMe();
+      showKeyDownload(view, fileText, r);
+    } finally {
+      window.removeEventListener('beforeunload', leaveWarning);
+    }
   });
 }
 
@@ -318,8 +334,9 @@ function showKeyDownload(view, fileText, r) {
   <div class="card pad-lg stack" style="padding:28px">
     <div class="row"><span class="dept-icon" style="background:var(--ok-soft);color:var(--ok)">${icon('check')}</span><div><h2 style="margin:0">Passport ${r.passportNo} issued</h2>
       ${r.granted ? html`<div class="muted">${num(r.granted)} ${n.currency.plural} worth <b>${num(r.grantValue)} ${n.currency.symbol}</b> have been minted to your wallet.</div>` : ''}</div></div>
+    ${r.resumed ? html`<div class="callout warn">${icon('alert')}<div>The page was closed or reloaded before you saved your .access key. Here it is again: save it before you continue.</div></div>` : ''}
     <h3 style="margin:8px 0 0">Download your .access key now</h3>
-    <p class="muted" style="margin:0">This is the only time it can be downloaded. It contains your private key, encrypted (AES-256-GCM) with your password.</p>
+    <p class="muted" style="margin:0">Save it now: once you continue, it can't be downloaded again. It contains your private key, encrypted (AES-256-GCM) with your password.</p>
     <div class="keyfile">${fileText}</div>
     <button class="btn primary lg" data-dl>${icon('download')} Download ${fname}</button>
     <label class="check"><input type="checkbox" data-saved disabled> I have saved my .access file somewhere safe and understand it cannot be recovered.</label>
@@ -332,7 +349,7 @@ function showKeyDownload(view, fileText, r) {
     view.querySelector('[data-saved]').disabled = false;
   };
   view.querySelector('[data-saved]').onchange = (e) => { view.querySelector('[data-done]').disabled = !e.target.checked; };
-  view.querySelector('[data-done]').onclick = () => { window.removeEventListener('beforeunload', leaveGuard); go('/passport'); };
+  view.querySelector('[data-done]').onclick = () => { window.removeEventListener('beforeunload', leaveGuard); clearPendingAccess(); go('/passport'); };
 }
 
 // ---------------------------------------------------------------- settings

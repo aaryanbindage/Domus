@@ -14,6 +14,7 @@ A complete government platform for a nation that exists online:
   | Elevated | passport image upload (signature checked, 15 min) | listing items, bills, records requests, profile, confirming deliveries, reviewing applications |
   | Ultra-secure | `.access` file decrypted in the browser → signs a challenge bound to the **rotating server key** (5-min epochs) and to the exact action → then account name + password | sending Sigils, buying, voting, password change, appointments, suspensions |
 
+- **Forgotten password**: "Forgot your password?" on the sign-in page emails a single-use link (a random 256-bit token stored only as a hash, valid 30 minutes). The reply is the same whether or not the account exists, and at most 3 links an hour are sent per account. Using the link signs out every device and emails a notice. A citizen's `.access` file is encrypted with the old password, so it stops working; email alone never unlocks ultra-secure actions, so the reset files a key reissue request for the Department of Citizenship to approve, as for a lost file.
 - **Statute book**: 70 founding instruments (the Constitution, 59 Acts, 7 Regulations, 3 Executive Orders) across 12 areas of law: criminal code, sanctions, due process, courts, consumer protection, data protection, currency, Mint exchange, elections, ethics, foreign affairs and more. They live in `server/laws.js` and are synced into the database on every start; laws enacted by citizen vote are never overwritten.
 - **Government portal**: news, 12 departments, citizen bills (signatures → national vote → Head of State assent → statute book), public records (citizen registry, Official Gazette, treasury, records requests, passport verification).
 - **Sigil (SGL) currency**: 1,000 numbered collectible tokens are minted to each new citizen. Each token's rarity sets its face value:
@@ -50,7 +51,7 @@ npm start                 # http://localhost:3000
 3. Open **My passport**, generate your key, and **download the `.access` file**. It can't be recovered.
 4. As admin you can now review other applicants (Government console) and appoint officials. Officials in the Department of Citizenship can also review.
 
-`npm test` runs a 80-check end-to-end test of the whole lifecycle against a throwaway database. It covers duplicate-document refusal, forged and foreign passports, parameter tampering, replayed challenges, wrong passwords, under-13 guardian consent, Council elections and office appointments, escrow, voting, ledger verification, and the on-chain rules (citizen-only transfers, signatures the Treasury cannot forge, rarity parity, chain-vs-ledger audit).
+`npm test` runs a 95-check end-to-end test of the whole lifecycle against a throwaway database. It covers duplicate-document refusal, forged and foreign passports, parameter tampering, replayed challenges, wrong passwords, password recovery, under-13 guardian consent, Council elections and office appointments, escrow, voting, ledger verification, and the on-chain rules (citizen-only transfers, signatures the Treasury cannot forge, rarity parity, chain-vs-ledger audit).
 
 **Putting it online for free:** see [DEPLOY.md](DEPLOY.md) (Oracle Cloud Always Free, one command).
 

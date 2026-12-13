@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { q, tx, now, audit, gazette } from '../db.js';
-import { NATION, SECURITY, DEV, PRIVATE_DIR } from '../config.js';
+import { NATION, SECURITY, DEV, PRIVATE_DIR, PUBLIC_URL } from '../config.js';
 import {
   hashPassword, verifyPassword, burnPasswordCheck, identityHmac, sha256, randomToken,
   validatePublicKey, keyId, epochInfo, issueChallenge,
@@ -101,6 +101,96 @@ r.post('/login', h(async (req, res) => {
 }));
 
 r.post('/logout', (req, res) => { destroySession(req, res); res.json({ ok: true }); });
+
+// ---------------------------------------------------------------- forgotten password
+// Step 1 emails a single-use link (a random 256-bit token, stored only as its hash, valid 30 minutes).
+// The answer is the same whether or not the account exists, and the email is sent in the background
+// so the response time doesn't give it away either.
+//
+// A citizen's .access file is encrypted with their password, so a reset can't unlock it: the old file
+// becomes unusable (it needs the old password to decrypt and the server now wants the new one). Email
+// alone must never be enough to move Sigils or vote, so a citizen who resets is signed in at the
+// standard level and a key reissue request is filed for them; the Department of Citizenship approves
+// it as it does for a lost file, and they generate a new key on their Passport page.
+const RESET_MINUTES = 30;
+const resetLink = (token) => `${PUBLIC_URL}/#/reset?token=${token}`;
+
+r.post('/recover', h(async (req, res) => {
+  rateLimit(`recover:${req.ip}`, 5, 60 * 60e3);
+  const who = String(req.body.account || '').trim();
+  if (!who || who.length > 200) throw bad('Enter your account name or email');
+  const user = q.get('SELECT * FROM users WHERE username = ? OR email = ?', who, who.toLowerCase());
+  let devLink;
+  // Silently skip: no account, a closed account, or more than 3 links in an hour for this account.
+  if (user && user.status !== 'banned' && quietLimit(`recover-user:${user.id}`, 3, 60 * 60e3)) {
+    const token = randomToken(32);
+    q.run('INSERT OR REPLACE INTO password_resets (user_id, token_hash, expires_at, ip) VALUES (?,?,?,?)', user.id, sha256(token), now() + RESET_MINUTES * 60e3, req.ip);
+    audit(user.id, 'password_reset_requested', { ip: req.ip });
+    const citizenNote = user.public_key
+      ? `\n\nYour .access key file is encrypted with your old password, so after a reset it can no longer be used. We will ask the Department of Citizenship to reissue your key; until then you can sign in, but not send ${NATION.currency.plural}, buy or vote.`
+      : '';
+    sendMail(user.email, `Reset your ${NATION.short} password`,
+      `Someone (hopefully you) asked to reset the password for @${user.username}.
+
+Choose a new password here:
+${resetLink(token)}
+
+The link works once and expires in ${RESET_MINUTES} minutes.${citizenNote}
+
+If you didn't ask for this, ignore this email: your password stays the same.`).catch(() => {}); // logged by sendMail
+    if (DEV) devLink = resetLink(token);
+  }
+  res.json({ ok: true, minutes: RESET_MINUTES, devLink });
+}));
+
+/** Checks a reset link without using it, so the page can say "expired" before the user types a password. */
+r.post('/recover/check', h(async (req, res) => {
+  rateLimit(`recover-check:${req.ip}`, 30, 10 * 60e3);
+  const row = resetRow(req.body.token);
+  const u = row && q.get('SELECT username, public_key FROM users WHERE id = ?', row.user_id);
+  res.json({ valid: !!u, username: u?.username, hasKey: !!u?.public_key });
+}));
+
+r.post('/recover/finish', h(async (req, res) => {
+  rateLimit(`recover-finish:${req.ip}`, 10, 10 * 60e3);
+  const row = resetRow(req.body.token);
+  if (!row) throw bad('This reset link has expired or was already used. Ask for a new one.');
+  checkPasswordStrength(req.body.password);
+  const user = q.get('SELECT * FROM users WHERE id = ?', row.user_id);
+  if (!user || user.status === 'banned') throw bad('This reset link has expired or was already used. Ask for a new one.');
+  const pw = await hashPassword(req.body.password);
+  const keyLocked = !!user.public_key;
+  const used = tx(() => {
+    // Single use even under a race: only the request that deletes the row goes on.
+    if (q.run('DELETE FROM password_resets WHERE user_id = ? AND token_hash = ?', user.id, row.token_hash).changes !== 1) return false;
+    q.run('UPDATE users SET pw_hash = ?, email_verified = 1 WHERE id = ?', pw, user.id); // the link proved they hold the inbox
+    if (user.status === 'email') q.run("UPDATE users SET status = 'documents' WHERE id = ?", user.id);
+    if (keyLocked) q.run("UPDATE users SET key_reissue = 'requested' WHERE id = ? AND key_reissue = 'none'", user.id);
+    q.run('DELETE FROM sessions WHERE user_id = ?', user.id); // sign out everywhere, including whoever had the old password
+    q.run('DELETE FROM email_codes WHERE user_id = ?', user.id);
+    return true;
+  });
+  if (!used) throw bad('This reset link has expired or was already used. Ask for a new one.');
+  audit(user.id, 'password_reset', { ip: req.ip, keyReissueRequested: keyLocked });
+  createSession(req, res, user.id);
+  sendMail(user.email, `Your ${NATION.short} password was changed`,
+    `The password for @${user.username} was just reset using a link sent to this address, and every device was signed out.${keyLocked ? `
+
+Your old .access file no longer works. A key reissue request has been sent to the Department of Citizenship; once it is approved, generate your new key on your Passport page.` : ''}
+
+If this wasn't you, someone can read your email: secure your email account, then reset your password again and contact the Department of Citizenship.`).catch(() => {});
+  res.json({ ok: true, keyReissue: keyLocked, status: user.status === 'email' ? 'documents' : user.status });
+}));
+
+function resetRow(token) {
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{20,100}$/.test(token)) return null;
+  return q.get('SELECT * FROM password_resets WHERE token_hash = ? AND expires_at > ?', sha256(token), now()) || null;
+}
+
+/** Like rateLimit, but answers false instead of throwing, so the caller can stay silent. */
+function quietLimit(key, max, windowMs) {
+  try { rateLimit(key, max, windowMs); return true; } catch { return false; }
+}
 
 // ---------------------------------------------------------------- citizenship application
 const LIVENESS_WORDS = ['harbor', 'lantern', 'orchid', 'granite', 'falcon', 'meadow', 'copper', 'willow', 'ember', 'summit', 'river', 'cedar', 'atlas', 'comet', 'prairie', 'quartz'];

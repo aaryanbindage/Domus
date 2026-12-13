@@ -4,7 +4,7 @@ import { state, refreshMe, user, nation } from '../store.js';
 import { generateKeyPair, sealAccessFile, unlockAccessFile, signChallenge, downloadText, passportSvgToPng,
   withPassportNo, savePendingAccess, pendingAccessFor, clearPendingAccess } from '../accesskey.js';
 import { aurumWallet, linkProof } from '../aurum.js';
-import { accessOp, passportCheck, describe } from '../secure.js';
+import { accessOp, passportCheck, describe, forgetAccessKey } from '../secure.js';
 
 const STEPS = ['Account', 'Email', 'Identity', 'Review', 'Passport'];
 const stepIndex = { email: 1, documents: 2, rejected: 2, review: 3, approved: 4, citizen: 5 };
@@ -50,7 +50,7 @@ export async function login(view, _p, query) {
   mount(view, html`<div style="max-width:420px;margin:30px auto"><form class="card pad-lg form" data-form style="padding:28px">
     <div class="center"><img src="/img/seal.svg" width="56" height="56" alt="" style="margin:0 auto 10px"><h2>Sign in</h2><p class="muted small">Standard sign-in uses your account name and password. Sensitive actions will additionally ask for your passport or .access key.</p></div>
     <label class="field"><span>Account name</span><input class="input" name="username" required autocomplete="username"></label>
-    <label class="field"><span>Password</span><input class="input" name="password" type="password" required autocomplete="current-password"></label>
+    <label class="field"><span>Password</span><input class="input" name="password" type="password" required autocomplete="current-password"><small><a href="#/forgot">Forgot your password?</a></small></label>
     <button class="btn primary block lg" type="submit">Sign in</button>
     <p class="small muted center" style="margin:0">Not a citizen yet? <a href="#/join">Apply for citizenship</a></p>
   </form></div>`);
@@ -59,6 +59,59 @@ export async function login(view, _p, query) {
     const me = await refreshMe();
     toast(`Welcome back, ${me.user.displayName}`, 'ok');
     go(me.user.status === 'citizen' ? next : '/apply');
+  });
+}
+
+// ---------------------------------------------------------------- forgotten password
+const card = (inner) => html`<div style="max-width:440px;margin:30px auto"><div class="card pad-lg" style="padding:28px">${inner}</div></div>`;
+const head = (title, sub) => html`<div class="center"><img src="/img/seal.svg" width="56" height="56" alt="" style="margin:0 auto 10px"><h2>${title}</h2><p class="muted small">${sub}</p></div>`;
+
+export async function forgot(view) {
+  if (user()) return go('/settings');
+  mount(view, card(html`<form class="form" data-form>
+    ${head('Forgot your password?', 'Enter your account name or email. We’ll email you a link to choose a new password.')}
+    <label class="field"><span>Account name or email</span><input class="input" name="account" required maxlength="200" autocomplete="username"></label>
+    <div class="callout small">${icon('key')}<div>Citizens: your .access file is encrypted with your password, so it can’t be recovered. After a reset you can sign in, and the Department of Citizenship reissues your key so you can send ${nation().currency.plural}, buy and vote again.</div></div>
+    <button class="btn primary block lg" type="submit">Email me a reset link</button>
+    <p class="small muted center" style="margin:0">Remembered it? <a href="#/login">Sign in</a></p>
+  </form>`));
+  handleForm(view.querySelector('[data-form]'), async ({ account }) => {
+    const r = await api.post('/api/account/recover', { account });
+    mount(view, card(html`<div class="stack">
+      ${head('Check your email', html`If an account matches <b>${account}</b>, a reset link is on its way. It works once and expires in ${r.minutes} minutes.`)}
+      <p class="small muted center" style="margin:0">Nothing after a few minutes? Check your spam folder, or <a href="#/forgot">try again</a>.</p>
+      ${r.devLink ? html`<div class="callout warn small">${icon('info')}<div>Development mode: <a href="${r.devLink}">open the reset link</a></div></div>` : ''}
+    </div>`));
+  });
+}
+
+export async function reset(view, _p, query) {
+  // The token stays out of the address bar (and history) once read; a reload keeps it for this tab.
+  const fromLink = query.get('token');
+  if (fromLink) { sessionStorage.setItem('resetToken', fromLink); history.replaceState(null, '', '#/reset'); }
+  const token = fromLink || sessionStorage.getItem('resetToken');
+  const check = token ? await api.post('/api/account/recover/check', { token }) : { valid: false };
+  if (!check.valid) {
+    sessionStorage.removeItem('resetToken');
+    return mount(view, card(html`<div class="stack">${head('This link no longer works', 'Reset links work once and expire after 30 minutes.')}
+      <a class="btn primary block" href="#/forgot">Get a new link</a></div>`));
+  }
+  mount(view, card(html`<form class="form" data-form>
+    ${head('Choose a new password', html`For <b>@${check.username}</b>. Every device signed in to this account will be signed out.`)}
+    <label class="field"><span>New password</span><input class="input" name="password" type="password" required minlength="10" autocomplete="new-password"><small>At least 10 characters with letters and numbers/symbols.</small></label>
+    <label class="field"><span>Type it again</span><input class="input" name="again" type="password" required autocomplete="new-password"></label>
+    ${check.hasKey ? html`<div class="callout warn small">${icon('key')}<div>Your current .access file will stop working: it’s locked with your old password. We’ll ask the Department of Citizenship to reissue your key. Until then you can sign in, browse and post, but not send ${nation().currency.plural}, buy or vote.</div></div>` : ''}
+    <button class="btn primary block lg" type="submit">Set new password</button>
+  </form>`));
+  handleForm(view.querySelector('[data-form]'), async ({ password, again }) => {
+    if (password !== again) throw new Error('The two passwords don’t match');
+    const r = await api.post('/api/account/recover/finish', { token, password });
+    sessionStorage.removeItem('resetToken');
+    forgetAccessKey();
+    const me = await refreshMe();
+    toast(`Password changed. Welcome back, ${me.user.displayName}`, 'ok');
+    if (r.keyReissue) toast('A key reissue request was sent to the Department of Citizenship', 'ok');
+    go(r.keyReissue ? '/passport' : me.user.status === 'citizen' ? '/' : '/apply');
   });
 }
 

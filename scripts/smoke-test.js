@@ -337,6 +337,39 @@ async function main() {
     r = await bob.get('/api/gov/records/registry');
     ok(r.data.total === 2 && !JSON.stringify(r.data).includes('@example.com'), 'registry lists citizens without private data');
 
+    console.log('Forgotten password');
+    const tokenOf = (link) => new URL(link.replace('/#/', '/')).searchParams.get('token');
+    const stranger = new Client('stranger');
+    r = await stranger.post('/api/account/recover', { account: 'nobody_here' });
+    ok(r.status === 200 && r.data.ok && !r.data.devLink, 'an unknown account gets the same answer and no email');
+    r = await stranger.post('/api/account/recover', { account: 'BOB@example.com' });
+    ok(r.status === 200 && /#\/reset\?token=/.test(r.data.devLink || ''), 'a reset link is emailed (found by email, any case)');
+    const token = tokenOf(r.data.devLink);
+    r = await stranger.post('/api/account/recover/check', { token });
+    ok(r.data.valid && r.data.username === 'bob' && r.data.hasKey, 'the link checks out and says a .access key is involved');
+    r = await stranger.post('/api/account/recover/finish', { token, password: 'short' });
+    ok(r.status === 400 && (await stranger.post('/api/account/recover/check', { token })).data.valid, 'a weak new password is refused without using up the link');
+    ok((await bob.get('/api/account/me')).data.user?.username === 'bob', "bob's old session still works before the reset");
+    const newPw = 'brand-new-pass-77';
+    r = await stranger.post('/api/account/recover/finish', { token, password: newPw });
+    ok(r.status === 200 && r.data.keyReissue === true, 'password reset; a key reissue is requested for the citizen');
+    ok((await stranger.get('/api/account/me')).data.user?.username === 'bob', 'the reset signs in on the device that used the link');
+    ok((await bob.get('/api/account/me')).data.user === null, 'every other session is signed out');
+    r = await stranger.post('/api/account/recover/finish', { token, password: 'another-pass-88' });
+    ok(r.status === 400 && /expired or was already used/.test(r.data.error), 'the link works only once');
+    ok((await new Client('x').post('/api/account/login', { username: 'bob', password: bob.password })).status === 400, 'the old password no longer signs in');
+    const bob2 = new Client('bob2');
+    ok((await bob2.post('/api/account/login', { username: 'bob', password: newPw })).status === 200, 'the new password signs in');
+    ok((await bob2.get('/api/account/me')).data.user.keyReissue === 'requested', 'the reissue request is on file for the Department');
+    Object.assign(bob2, { username: 'bob', password: bob.password, accessFile: bob.accessFile }); // the old file only opens with the old password
+    r = await bob2.access('account.keytest', { nonce: 'after-reset' }, '/api/account/key/test');
+    ok(r.status === 403 && r.data.need === 'access', 'the old .access file can no longer authorize anything');
+    const linkB = (await stranger.post('/api/account/recover', { account: 'bob' })).data.devLink;
+    const linkC = (await stranger.post('/api/account/recover', { account: 'bob' })).data.devLink;
+    ok(linkB && linkC && !(await stranger.post('/api/account/recover/check', { token: tokenOf(linkB) })).data.valid && (await stranger.post('/api/account/recover/check', { token: tokenOf(linkC) })).data.valid, 'a newer link replaces the older one');
+    r = await stranger.post('/api/account/recover', { account: 'bob' });
+    ok(r.status === 200 && !r.data.devLink, 'past 3 links an hour for one account, no more are sent (and the answer looks the same)');
+
     console.log(`\nAll ${passed} checks passed.`);
   } finally {
     await new Promise((res) => { server.once('exit', res); server.kill(); });

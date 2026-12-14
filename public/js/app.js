@@ -8,6 +8,7 @@ import { pendingAccessFor } from './accesskey.js';
 const ROUTES = [
   ['/', 'home', 'home'],
   ['/join', 'account', 'join'], ['/login', 'account', 'login'], ['/verify-email', 'account', 'verifyEmail'],
+  ['/forgot', 'account', 'forgot'], ['/reset', 'account', 'reset'],
   ['/apply', 'account', 'apply'], ['/passport', 'account', 'passport'], ['/settings', 'account', 'settings'],
   ['/news', 'gov', 'newsList'], ['/news/new', 'gov', 'newsNew'], ['/news/:id', 'gov', 'newsView'],
   ['/government', 'gov', 'departments'], ['/government/:slug', 'gov', 'department'],

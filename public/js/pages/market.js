@@ -119,7 +119,7 @@ export async function listing(view, { id }) {
       <a class="card link pad row" href="#/market/seller/${l.seller.username}">${avatar(l.seller.displayName)}<div class="grow"><b>${l.seller.displayName}</b><div class="small muted">@${l.seller.username} · ${l.seller.sales} sale${l.seller.sales === 1 ? '' : 's'}</div></div>
         ${l.seller.rating ? html`<div class="right">${stars(l.seller.rating)}<div class="tiny muted">${l.seller.rating} (${l.seller.ratings})</div></div>` : html`<span class="tiny muted">No ratings yet</span>`}</a>
       <div class="card pad"><h3>Description</h3><div class="post-body">${md(l.description)}</div></div>
-      ${me && !l.mine ? html`<button class="btn ghost sm" data-report style="justify-self:start">${icon('flag')} Report listing</button>` : ''}
+      ${me && !l.mine ? html`<div class="row">${isCitizen() ? html`<a class="btn sm" href="#/messages/${l.seller.username}">${icon('chat')} Message seller</a>` : ''}<button class="btn ghost sm" data-report>${icon('flag')} Report listing</button></div>` : ''}
     </div></div>
   ${l.more.length ? html`<h2 style="margin-top:32px">More from @${l.seller.username}</h2><div class="grid g4">${l.more.map(card)}</div>` : ''}`);
 

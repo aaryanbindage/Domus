@@ -130,6 +130,8 @@ r.get('/reports', (_req, res) => {
     if (x.kind === 'post') target = q.get('SELECT p.body, p.thread_id, u.username FROM forum_posts p JOIN users u ON u.id = p.user_id WHERE p.id = ?', x.target_id);
     if (x.kind === 'thread') target = q.get('SELECT t.title, u.username FROM forum_threads t JOIN users u ON u.id = t.user_id WHERE t.id = ?', x.target_id);
     if (x.kind === 'listing') target = q.get('SELECT l.title, u.username FROM listings l JOIN users u ON u.id = l.seller_id WHERE l.id = ?', x.target_id);
+    // The text is the reporter's, checked against the sender's commitment when it was reported.
+    if (x.kind === 'dm') { target = q.get('SELECT u.username FROM dm_messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?', x.target_id); if (target) target.body = x.evidence; }
     if (x.kind === 'user') target = q.get('SELECT username FROM users WHERE id = ?', x.target_id);
     return { ...x, target };
   }));
@@ -142,6 +144,7 @@ r.post('/reports/:id/resolve', (req, res) => {
     if (action === 'remove') {
       if (x.kind === 'post') q.run('UPDATE forum_posts SET deleted = 1 WHERE id = ?', x.target_id);
       if (x.kind === 'thread') q.run('UPDATE forum_threads SET deleted = 1 WHERE id = ?', x.target_id);
+      if (x.kind === 'dm') q.run("UPDATE dm_messages SET removed = 1, ct = '' WHERE id = ?", x.target_id);
       if (x.kind === 'listing') q.run("UPDATE listings SET status = 'removed' WHERE id = ?", x.target_id);
     }
     q.run('UPDATE reports SET resolved_by = ?, resolved_at = ?, resolution = ? WHERE kind = ? AND target_id = ? AND resolved_at IS NULL', req.user.id, now(), action, x.kind, x.target_id);

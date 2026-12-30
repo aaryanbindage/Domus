@@ -48,7 +48,8 @@ async function embeddedProvider(state) {
     miner: { instamine: 'eager', blockGasLimit: 60_000_000 },
     wallet: { accounts: [{ secretKey: state.registrarKey, balance: '0x' + (10n ** 24n).toString(16) }] },
   });
-  return { provider: new BrowserProvider(eip1193, 1337), eip1193 };
+  // No response cache: ethers would reuse a transaction count for 250 ms, giving back-to-back sends the same nonce.
+  return { provider: new BrowserProvider(eip1193, 1337, { cacheTimeout: -1 }), eip1193 };
 }
 
 let eip1193 = null;

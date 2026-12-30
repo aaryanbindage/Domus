@@ -2,7 +2,10 @@ import { html, mount, icon, num, ago, fmtDate, fmtDateTime, pager, empty, handle
 import { api } from '../api.js';
 import { user, nation, isCitizen, isOfficial, refreshMe } from '../store.js';
 import { accessOp, describe } from '../secure.js';
+import { takePhoto } from '../camera.js';
 
+const MAX_PHOTOS = 4;
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 let META = null;
 const meta = async () => (META ||= await api.get('/api/market/meta'));
 const img = (name) => `/api/market/images/${name}`;
@@ -56,19 +59,37 @@ export async function sell(view) {
       <label class="field"><span>Price (${c.symbol})</span><input class="input" name="price" type="number" min="1" required></label>
       <label class="field"><span>Quantity</span><input class="input" name="quantity" type="number" min="1" value="1" required></label>
     </div>
-    <div class="field"><span>Photos (up to 4)</span><label class="dropzone" data-drop>${icon('camera')}<strong>Add photos</strong><span class="small">JPEG, PNG, WebP or GIF · 5 MB each</span><input type="file" name="images" accept="image/*" multiple hidden></label><div class="row" data-previews></div></div>
+    <div class="field"><span>Photos (up to 4)</span><label class="dropzone" data-drop>${icon('camera')}<strong>Choose photos</strong><span class="small">JPEG, PNG, WebP or GIF · 5 MB each</span><input type="file" name="images" accept="image/*" multiple hidden></label>
+      <div><button type="button" class="btn" data-camera>${icon('camera')} Take a photo</button></div><div class="row photo-previews" data-previews></div></div>
     <label class="check"><input type="checkbox" required> This listing is honest and lawful under the Marketplace Commerce Act.</label>
     <div><button class="btn primary lg" type="submit">${icon('store')} Publish listing</button></div></form></div>`);
   const form = view.querySelector('[data-form]');
-  form.images.onchange = () => {
-    const files = [...form.images.files].slice(0, 4);
-    mount(view.querySelector('[data-previews]'), files.map((f) => html`<img src="${URL.createObjectURL(f)}" style="width:90px;height:70px;object-fit:cover;border-radius:6px" alt="">`));
-    view.querySelector('[data-drop]').classList.toggle('has', files.length > 0);
+  let photos = []; // { file, url }: chosen files and camera shots together, in the order added
+  const camera = view.querySelector('[data-camera]');
+  const showPhotos = () => {
+    const box = view.querySelector('[data-previews]');
+    mount(box, photos.map((p, i) => html`<div class="photo"><img src="${p.url}" alt="Photo ${i + 1}"><button type="button" data-remove="${i}" aria-label="Remove photo ${i + 1}">${icon('x')}</button></div>`));
+    box.querySelectorAll('[data-remove]').forEach((b) => b.onclick = () => {
+      const [gone] = photos.splice(Number(b.dataset.remove), 1);
+      URL.revokeObjectURL(gone.url); showPhotos();
+    });
+    view.querySelector('[data-drop]').classList.toggle('has', photos.length > 0);
+    camera.disabled = photos.length >= MAX_PHOTOS;
   };
+  const addPhotos = (files) => {
+    const fits = files.filter((f) => f.size <= MAX_PHOTO_BYTES);
+    if (fits.length < files.length) toast('Photos can be up to 5 MB each', 'bad');
+    const room = MAX_PHOTOS - photos.length;
+    if (fits.length > room) toast(`A listing can have up to ${MAX_PHOTOS} photos`, 'bad');
+    photos.push(...fits.slice(0, room).map((file) => ({ file, url: URL.createObjectURL(file) })));
+    showPhotos();
+  };
+  form.images.onchange = () => { addPhotos([...form.images.files]); form.images.value = ''; };
+  camera.onclick = async () => { const file = await takePhoto({ title: 'Take a photo of your item' }); if (file) addPhotos([file]); };
   handleForm(form, async () => {
     const fd = new FormData(form);
     fd.delete('images');
-    [...form.images.files].slice(0, 4).forEach((f) => fd.append('images', f));
+    photos.forEach((p) => fd.append('images', p.file));
     const r = await api.post('/api/market/listings', fd);
     toast('Listing published', 'ok'); go(`/market/l/${r.id}`);
   });

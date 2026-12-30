@@ -201,6 +201,11 @@ table.table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .dropzone .icon { width: 28px; height: 28px; }
 .camera { position: relative; background: #000; border-radius: var(--radius); overflow: hidden; aspect-ratio: 4 / 3; }
 .camera video, .camera img { width: 100%; height: 100%; object-fit: cover; }
+.camera.whole video, .camera.whole img { object-fit: contain; }
+.photo-previews .photo { position: relative; }
+.photo-previews img { display: block; width: 104px; height: 80px; object-fit: cover; border-radius: 6px; }
+.photo-previews button { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(0,0,0,.65); color: #fff; cursor: pointer; }
+.photo-previews button .icon { width: 14px; height: 14px; }
 .camera .frame { position: absolute; inset: 12% 26%; border: 3px solid rgba(255,255,255,.7); border-radius: 50% / 42%; pointer-events: none; }
 .liveness { background: var(--gold-soft); border: 1px solid var(--gold); border-radius: var(--radius-sm); padding: 12px 14px; font-weight: 600; }
 

@@ -110,6 +110,7 @@ export function buildLaws() {
 2. The applicant names the parent or guardian and their own email address. The Department emails them a link explaining what citizenship involves, and they give or refuse consent there.
 3. No registrar may approve the application before consent is given. If consent is refused, the application is closed and the identity document and selfie are deleted.`],
       ['Guardian rights', `A parent or guardian of a citizen under 13 may at any time ask the Department to show them the personal information held about the child, to correct it, or to withdraw consent. On withdrawal the account is closed and the identity document and selfie are deleted.`],
+      ['Private messages', `Private messages are off for a citizen under 13 unless their parent or guardian allows them by an emailed link. The guardian may turn them off again at any time with the same link.`],
       ['Data minimisation', `From a child under 13 the State collects only what is needed to verify a real, unique person, and never publishes it.`],
       ['Contact', 'No person may solicit personal information, images or off-platform contact from a young citizen. Doing so is an aggravating factor under the Criminal Code.'],
       ['Commerce', 'Listings of age-restricted goods may not be sold to young citizens. Sellers of such goods must refuse or refund orders from them.'],
@@ -291,6 +292,7 @@ export function buildLaws() {
       ['Never published', 'Identity documents, selfies, legal names, dates of birth, email addresses and network addresses are never published.'],
       ['Fingerprints', 'Identity document numbers are kept only as keyed one-way fingerprints and the last four characters.'],
       ['Access logging', 'Every time an official views an identity document, the access is recorded in the audit log.'],
+      ['Private messages', 'Messages between citizens are end-to-end encrypted in their browsers. The State stores them only in encrypted form and cannot read them. It does hold who wrote to whom and when. An official sees the text of a message only if the citizen who received it reports it.'],
       ['Your rights', 'A citizen may ask what personal data the State holds about them and have errors corrected.'],
     ]),
     act('Public Records Act', RTS, 'records', 'Makes government records public by default and gives every citizen the right to request records.', [
@@ -301,7 +303,7 @@ export function buildLaws() {
     act('Public Forum Conduct Act', RTS, 'justice', 'Protects free expression in the Public Forum while prohibiting harassment, spam and fraud.', [
       ['Freedom of expression', 'Citizens may discuss any subject, including criticism of the government.'],
       ['Prohibited conduct', 'Harassment, threats, hate directed at people for who they are, doxxing, spam, impersonation and fraud.'],
-      ['Reports', 'Any citizen may report a post, thread, listing or user. Reports go to officials.'],
+      ['Reports', 'Any citizen may report a post, thread, listing, user or private message they received. Reports go to officials.'],
       ['Moderation', 'Officials may remove content that breaks this Act, lock or pin threads, and must log every action. Removals can be appealed to the Supreme Tribunal.'],
       ['Announcements', 'Only officials may start threads in Official Announcements; citizens may reply.'],
     ]),

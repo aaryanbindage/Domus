@@ -14,6 +14,7 @@ import wallet from './routes/wallet.js';
 import market from './routes/market.js';
 import forum from './routes/forum.js';
 import admin from './routes/admin.js';
+import dm from './routes/dm.js';
 import { SERVER_PUBLIC_PEM, SERVER_KEY_FINGERPRINT } from './security.js';
 import * as chain from './chain.js';
 
@@ -61,6 +62,7 @@ app.use('/api/wallet', wallet);
 app.use('/api/market', market);
 app.use('/api/forum', forum);
 app.use('/api/admin', admin);
+app.use('/api/dm', dm);
 app.get('/api/server-key', (_req, res) => res.json({ algorithm: 'Ed25519', fingerprint: SERVER_KEY_FINGERPRINT, publicKey: SERVER_PUBLIC_PEM }));
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 

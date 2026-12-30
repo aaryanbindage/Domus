@@ -3,6 +3,7 @@ import { api, ApiError } from './api.js';
 import { state, refreshMe, onMe, user, nation, isCitizen, isOfficial, elevated } from './store.js';
 import { forgetAccessKey } from './secure.js';
 import { pendingAccessFor } from './accesskey.js';
+import { forgetDeviceKeys } from './dmstore.js';
 
 // [path pattern, module, export, options]
 const ROUTES = [
@@ -24,6 +25,7 @@ const ROUTES = [
   ['/market/orders', 'market', 'orders'], ['/market/orders/:id', 'market', 'order'], ['/market/mine', 'market', 'mine'],
   ['/market/seller/:username', 'market', 'seller'],
   ['/council', 'offices', 'council'], ['/offices', 'offices', 'offices'],
+  ['/messages', 'messages', 'inbox'], ['/messages/:username', 'messages', 'conversation'],
   ['/admin', 'admin', 'admin'],
 ].map(([pat, mod, fn]) => {
   const keys = [];
@@ -62,14 +64,16 @@ function header(market) {
     <div class="header-actions">
       ${u ? html`
         ${isCitizen() ? html`<a class="wallet-pill" href="#/wallet" title="Wallet">${icon('coin')} ${num(state.me.wallet?.available)} <span class="small muted">${n.currency.symbol}</span></a>` : ''}
+        ${isCitizen() ? html`<a class="btn ghost sm msg-btn" href="#/messages" title="Messages" aria-label="Messages${state.dmUnread ? `, ${state.dmUnread} unread` : ''}">${icon('chat')}${state.dmUnread ? html`<span class="badge warn">${state.dmUnread}</span>` : ''}</a>` : ''}
         ${elevated() ? html`<span class="elev" title="Passport verified for this session">${icon('shield')}</span>` : ''}
         <div class="dropdown" data-dd>
-          <button class="btn ghost sm" data-dd-btn aria-haspopup="true">${avatar(u.displayName)}<span class="truncate" style="max-width:120px">${u.displayName}</span></button>
+          <button class="btn ghost sm" data-dd-btn aria-haspopup="true" aria-label="Account menu for ${u.displayName}" title="${u.displayName}">${avatar(u.displayName)}</button>
           <div class="dropdown-menu">
             <div class="pad" style="padding:8px 10px"><b>${u.displayName}</b><div class="small muted">@${u.username} · ${u.status === 'citizen' ? `Citizen ${u.passportNo}` : 'Applicant'}</div></div>
             <div class="sep"></div>
             ${u.status !== 'citizen' ? html`<a href="#/apply">${icon('id')} Citizenship application</a>` : html`
               <a href="#/passport">${icon('id')} My passport</a><a href="#/wallet">${icon('wallet')} Wallet</a>
+              <a href="#/messages">${icon('chat')} Messages</a>
               <a href="#/market/orders">${icon('package')} Orders</a><a href="#/citizen/${u.username}">${icon('user')} Public profile</a>`}
             <a href="#/settings">${icon('settings')} Settings &amp; security</a>
             ${isOfficial() ? html`<a href="#/admin">${icon('building')} Government console</a>` : ''}
@@ -120,7 +124,7 @@ function bindHeader() {
   const dd = root.querySelector('[data-dd]');
   dd?.querySelector('[data-dd-btn]').addEventListener('click', (e) => { e.stopPropagation(); dd.classList.toggle('open'); });
   root.querySelector('[data-logout]')?.addEventListener('click', async () => {
-    await api.post('/api/account/logout'); forgetAccessKey(); await refreshMe(); go('/'); toast('Signed out');
+    await api.post('/api/account/logout'); forgetAccessKey(); await forgetDeviceKeys(); state.dmUnread = 0; await refreshMe(); go('/'); toast('Signed out');
   });
 }
 document.addEventListener('click', () => document.querySelector('[data-dd].open')?.classList.remove('open'));
@@ -164,11 +168,17 @@ const notFound = () => html`<div class="empty"><h2>Page not found</h2><p>The pag
 
 onMe(() => refreshHeader());
 window.addEventListener('hashchange', route);
-setInterval(() => { refreshHeader(); }, 30000);
+window.addEventListener('dm-unread', () => refreshHeader());
+async function checkMessages() {
+  if (!isCitizen() || document.hidden) return;
+  try { state.dmUnread = (await api.get('/api/dm/unread')).unread; } catch { /* try again next time */ }
+}
+setInterval(async () => { await checkMessages(); refreshHeader(); }, 30000);
 
 (async () => {
   try { await refreshMe(); } catch { state.me = { user: null }; }
   // A new .access key that was never saved: send them back to download it, from any page.
   if (pendingAccessFor(user()) && parseHash().path !== '/passport') { go('/passport'); return; }
   route();
+  await checkMessages(); refreshHeader();
 })();

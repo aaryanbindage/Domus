@@ -207,6 +207,27 @@ CREATE TABLE IF NOT EXISTS office_votes (
   application_id INTEGER NOT NULL REFERENCES office_applications(id), user_id INTEGER NOT NULL REFERENCES users(id),
   vote INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (application_id, user_id)
 );`);
+// Direct messages: ciphertext only (see routes/dm.js). A citizen has one messaging key per .access key.
+db.exec(`
+CREATE TABLE IF NOT EXISTS dm_keys (
+  key_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), public_key TEXT NOT NULL, sealed TEXT NOT NULL,
+  signature TEXT NOT NULL, signer_key_id TEXT NOT NULL, signer_public_key TEXT NOT NULL, created_at INTEGER NOT NULL,
+  UNIQUE (user_id, signer_key_id)
+);
+CREATE TABLE IF NOT EXISTS dm_messages (
+  id INTEGER PRIMARY KEY, client_id TEXT NOT NULL UNIQUE, sender_id INTEGER NOT NULL REFERENCES users(id), recipient_id INTEGER NOT NULL REFERENCES users(id),
+  sender_key_id TEXT NOT NULL, recipient_key_id TEXT NOT NULL, salt TEXT NOT NULL, iv TEXT NOT NULL, ct TEXT NOT NULL, commitment TEXT NOT NULL,
+  created_at INTEGER NOT NULL, read_at INTEGER, removed INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_dm_pair ON dm_messages(sender_id, recipient_id, id);
+CREATE INDEX IF NOT EXISTS ix_dm_recipient ON dm_messages(recipient_id, read_at);
+CREATE TABLE IF NOT EXISTS dm_blocks (
+  user_id INTEGER NOT NULL REFERENCES users(id), blocked_id INTEGER NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL, PRIMARY KEY (user_id, blocked_id)
+);`);
+for (const col of ["dm_accept TEXT NOT NULL DEFAULT 'everyone'", 'dm_guardian_ok INTEGER NOT NULL DEFAULT 0', 'dm_guardian_token TEXT']) {
+  if (!hasColumn('users', col.split(' ')[0])) db.exec(`ALTER TABLE users ADD COLUMN ${col}`);
+}
+if (!hasColumn('reports', 'evidence')) db.exec('ALTER TABLE reports ADD COLUMN evidence TEXT');
 if (!hasColumn('laws', 'area')) db.exec("ALTER TABLE laws ADD COLUMN area TEXT NOT NULL DEFAULT 'Citizen Legislation'");
 
 const cache = new Map();

@@ -138,6 +138,41 @@ export function accessOp({ op, params, title, summary, submit }) {
   });
 }
 
+/**
+ * Open the .access file in this browser only, for something the server doesn't authorise (messages).
+ *   use(access) — gets { signingKey, pkcs8, headers }; its result is returned, and an error is shown.
+ */
+export function openAccessKey({ title, okLabel = 'Open', use }) {
+  const u = user();
+  return modal({ title, subtitle: 'Your .access file is opened only in this browser', iconName: 'key', iconClass: 'gold' }, (body, close) => {
+    let keyText = rememberedKey?.text || null;
+    mount(body, html`<form class="form" autocomplete="off">
+      ${rememberedKey ? html`<div class="callout ok small">${icon('check')}<div>Using <b>${rememberedKey.name}</b> remembered for this tab. <a href="#" data-forget>Use a different file</a></div></div>` : ''}
+      <div data-drop></div>
+      <label class="field"><span>Password</span><input class="input" name="password" type="password" required autocomplete="current-password"></label>
+      <div class="small" style="color:var(--bad)" role="alert" data-error></div>
+      <div class="row" style="justify-content:flex-end"><button type="button" class="btn" data-cancel>Cancel</button><button class="btn primary" type="submit">${icon('lock')} ${okLabel}</button></div></form>`);
+    const form = body.querySelector('form');
+    const error = body.querySelector('[data-error]');
+    const showDrop = () => dropzone(body.querySelector('[data-drop]'), { accept: '.access', label: 'Choose your .access key file', sub: 'Drop it here or click to browse', onFile: async (f) => { keyText = await f.text(); } });
+    if (!rememberedKey) showDrop();
+    body.querySelector('[data-forget]')?.addEventListener('click', (e) => { e.preventDefault(); rememberedKey = null; keyText = null; e.target.closest('.callout').remove(); showDrop(); });
+    body.querySelector('[data-cancel]').onclick = () => close(null);
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      error.textContent = '';
+      if (!keyText) { error.textContent = 'Choose your .access file first'; return; }
+      const btn = form.querySelector('[type=submit]');
+      btn.disabled = true;
+      try {
+        const access = await unlockAccessFile(keyText, form.password.value, u.username);
+        if (u.keyId && access.headers['Key-Id'] !== u.keyId) throw new Error('This isn’t your current .access key. It may have been replaced by a reissue.');
+        close(await use(access));
+      } catch (err) { error.textContent = err.message; btn.disabled = false; }
+    };
+  });
+}
+
 export const forgetAccessKey = () => { rememberedKey = null; };
 export const describe = (rows) => html`<dl class="kv">${rows.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`;
 export { esc };

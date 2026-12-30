@@ -14,6 +14,7 @@ import { generateKeyPair, sealAccessFile, unlockAccessFile, signChallenge } from
 // The browser loads ethers from /vendor/ethers.js; under Node that is the ethers package.
 register('data:text/javascript,' + encodeURIComponent("export async function resolve(s, c, next) { return next(s === '/vendor/ethers.js' ? 'ethers' : s, c); }"), import.meta.url);
 const { aurumWallet, linkProof, signIntent } = await import('../public/js/aurum.js');
+const dmc = await import('../public/js/dmcrypto.js');
 const PAYMENTS = new Set(['wallet.send', 'wallet.break', 'market.buy']);
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -141,8 +142,8 @@ async function main() {
     ok(r.status === 403 && /different citizen/.test(r.data.error), "someone else's passport is rejected");
 
     // Under 13: a parent or guardian must consent by email before a registrar can approve.
+    const kid = Object.assign(new Client('kid'), { username: 'kid', password: 'kid-pass-12345' });
     {
-      const kid = new Client('kid');
       r = await kid.post('/api/account/register', { username: 'kid', displayName: 'Kid', email: 'kid@example.com', password: 'kid-pass-12345' });
       await kid.post('/api/account/verify-email', { code: r.data.devCode });
       const kidApp = async (extra) => {
@@ -337,6 +338,77 @@ async function main() {
     r = await bob.get('/api/gov/records/registry');
     ok(r.data.total === 2 && !JSON.stringify(r.data).includes('@example.com'), 'registry lists citizens without private data');
 
+    console.log('Private messages (end-to-end encrypted)');
+    const unlock = (c) => unlockAccessFile(c.accessFile, c.password, c.username);
+    const setUpDms = async (c) => { const made = await dmc.createMessagingKey(c.id, await unlock(c)); const res = await c.post('/api/dm/keys', made.publish); c.dm = { id: c.id, key: made.device }; return res; };
+    const peerOf = async (c, name) => { const { peer, keys } = (await c.get(`/api/dm/with/${name}`)).data; const k = keys.find((x) => x.keyId === peer.keyId); return { ...peer, key: k }; };
+    const sendDm = async (c, name, text) => c.post(`/api/dm/with/${name}`, await dmc.encryptMessage(c.dm, await peerOf(c, name), text));
+    {
+      ok((await mallory.get('/api/dm/conversations')).status === 403, 'only citizens have messages');
+      const forged = await dmc.createMessagingKey(alice.id, await unlock(bob));
+      ok((await alice.post('/api/dm/keys', forged.publish)).status === 403, "a messaging key not signed by the citizen's own .access key is refused");
+      ok((await setUpDms(alice)).status === 200, 'alice publishes a messaging key signed with her .access key');
+      ok((await setUpDms(alice)).status === 400, 'a published key is not silently replaced');
+      let st = (await alice.get('/api/dm/status')).data;
+      alice.dm = { id: alice.id, key: await dmc.openMessagingKey(alice.id, await unlock(alice), st.key.sealed) };
+      ok(alice.dm.key.keyId === st.key.keyId, 'another device opens her sealed key with her .access file');
+      ok(await dmc.openMessagingKey(alice.id, await unlock(bob), st.key.sealed).then(() => false, () => true), "bob's .access file does not open it");
+      ok((await alice.post('/api/dm/with/bob', {})).status === 400, 'nothing can be sent to a citizen without a messaging key');
+      await setUpDms(bob);
+      const SECRET = 'Meet me at the lighthouse 🗼';
+      const bobPeer = await peerOf(alice, 'bob');
+      ok(await dmc.checkKey(bobPeer.key, bob.id, bobPeer.passportKeyId) && !(await dmc.checkKey(bobPeer.key, alice.id)), "bob's key is proven by his passport key, and only for him");
+      const sealed = await dmc.encryptMessage(alice.dm, bobPeer, SECRET);
+      r = await alice.post('/api/dm/with/bob', sealed);
+      ok(r.status === 200, 'alice sends an encrypted message');
+      ok((await alice.post('/api/dm/with/bob', sealed)).status === 400, 'a replayed message is refused');
+      const files = fs.readdirSync(DATA_DIR).filter((f) => f.startsWith('nation.db')).map((f) => fs.readFileSync(path.join(DATA_DIR, f)));
+      ok(files.some((f) => f.includes(sealed.ct)) && !files.some((f) => f.includes('lighthouse')), 'the database holds the ciphertext and not the text');
+      ok((await bob.get('/api/dm/unread')).data.unread === 1, 'bob has one unread message');
+      const got = (await bob.get('/api/dm/with/alice')).data;
+      const m = got.messages[0];
+      const alicePub = got.keys.find((k) => k.keyId === m.senderKeyId).publicKey;
+      const open = (x, over = {}) => dmc.decryptMessage(x, { myKey: bob.dm.key, otherPublicKey: alicePub, senderId: alice.id, recipientId: bob.id, ...over });
+      const plain = await open(m);
+      ok(plain.text === SECRET, 'bob decrypts it');
+      const refused = (p) => p.then(() => false, () => true);
+      ok(await refused(open(m, { senderId: 999 })) && await refused(open({ ...m, clientId: crypto.randomUUID() })) && await refused(open({ ...m, commitment: Buffer.alloc(32).toString('base64') })), 'a changed sender, id or commitment is detected');
+      ok(await dmc.safetyCode(alice.dm.key.publicKey, bob.dm.key.publicKey) === await dmc.safetyCode(bob.dm.key.publicKey, alice.dm.key.publicKey), 'both sides see the same safety code');
+      ok((await bob.post('/api/dm/with/alice/read', { upTo: m.id })).data.unread === 0, 'reading clears the unread count');
+      for (let i = 0; i < 4; i++) await sendDm(alice, 'bob', `again ${i}`);
+      ok((await sendDm(alice, 'bob', 'one too many')).status === 403, 'five messages at most until the other person replies');
+      await sendDm(bob, 'alice', 'ok, see you there');
+      ok((await sendDm(alice, 'bob', 'great')).status === 200, 'a reply lifts the limit');
+
+      r = await bob.post(`/api/dm/messages/${m.id}/report`, { reason: 'made-up words', text: 'something she never said', proofKey: plain.proof });
+      ok(r.status === 400, 'nobody can report words that were not sent');
+      ok((await alice.post(`/api/dm/messages/${m.id}/report`, { reason: 'not mine to report', text: SECRET, proofKey: plain.proof })).status === 404, 'only the recipient can report a message');
+      ok((await bob.post(`/api/dm/messages/${m.id}/report`, { reason: 'testing reports', text: SECRET, proofKey: plain.proof })).status === 200, 'bob reports the message, revealing its text');
+      const rep = (await alice.get('/api/admin/reports')).data.find((x) => x.kind === 'dm');
+      ok(rep.target.body === SECRET && rep.target.username === 'alice', 'officials see the reported text and who sent it');
+      await alice.post(`/api/admin/reports/${rep.id}/resolve`, { action: 'remove' });
+      const gone = (await bob.get('/api/dm/with/alice')).data.messages[0];
+      ok(gone.removed && gone.ct === '', 'a removed message is wiped for both sides');
+
+      await bob.post('/api/dm/with/alice/block', { blocked: true });
+      r = await sendDm(alice, 'bob', 'hello?');
+      ok(r.status === 403 && !/block/i.test(r.data.error), 'a blocked citizen cannot write, and is not told why');
+      await bob.post('/api/dm/with/alice/block', { blocked: false });
+      ok((await sendDm(alice, 'bob', 'hello again')).status === 200, 'unblocking lets them write again');
+
+      await issuePassport(kid);
+      r = await kid.post('/api/dm/keys', (await dmc.createMessagingKey(kid.id, await unlock(kid))).publish);
+      ok(r.status === 403 && r.data.need === 'guardian', 'messages are off for a citizen under 13');
+      ok(/isn't accepting/.test((await alice.post('/api/dm/with/kid', {})).data.error), 'nobody can write to them, and is not told why');
+      const permit = (await kid.post('/api/dm/guardian')).data.devLink;
+      const decide = (choice) => fetch(permit, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `choice=${choice}` });
+      ok(/neither you nor/.test(await (await fetch(permit)).text()) && (await kid.get('/api/dm/status')).data.needsGuardian, 'the guardian gets a page explaining private messages; opening it changes nothing');
+      await decide('allow');
+      ok((await setUpDms(kid)).status === 200 && (await sendDm(alice, 'kid', 'hi')).status === 200, 'after the guardian allows it, messages work');
+      await decide('refuse');
+      ok((await kid.get('/api/dm/conversations')).status === 403 && (await sendDm(alice, 'kid', 'hi')).status === 403, 'the guardian can turn them off again with the same link');
+    }
+
     console.log('Forgotten password');
     const tokenOf = (link) => new URL(link.replace('/#/', '/')).searchParams.get('token');
     const stranger = new Client('stranger');
@@ -369,6 +441,20 @@ async function main() {
     ok(linkB && linkC && !(await stranger.post('/api/account/recover/check', { token: tokenOf(linkB) })).data.valid && (await stranger.post('/api/account/recover/check', { token: tokenOf(linkC) })).data.valid, 'a newer link replaces the older one');
     r = await stranger.post('/api/account/recover', { account: 'bob' });
     ok(r.status === 200 && !r.data.devLink, 'past 3 links an hour for one account, no more are sent (and the answer looks the same)');
+
+    console.log('Messages after a key reissue');
+    await passportCheck(alice);
+    ok((await alice.post(`/api/admin/users/${bob.id}/allow-reissue`)).status === 200, 'the Department allows the reissue');
+    {
+      const kp = await generateKeyPair(); const w = aurumWallet(kp.pkcs8);
+      const nationName = (await bob2.get('/api/account/me')).data.nation.name;
+      r = await bob2.post('/api/account/passport/issue', { password: newPw, publicKey: kp.publicKey, chainAddress: w.address, chainProof: await linkProof(w, nationName, 'bob', kp.keyId) });
+      ok(r.status === 200, 'bob generates his new .access key');
+      ok((await bob2.get('/api/dm/status')).data.key === null && (await alice.post('/api/dm/with/bob', {})).status === 400, 'his old messaging key is retired with the old .access key');
+      Object.assign(bob2, { id: bob.id, password: newPw, accessFile: await sealAccessFile({ ...kp, account: 'bob', passportNo: r.data.passportNo, nation: 'Test', password: newPw }) });
+      const made = await dmc.createMessagingKey(bob.id, await unlockAccessFile(bob2.accessFile, newPw, 'bob'));
+      ok((await bob2.post('/api/dm/keys', made.publish)).status === 200 && (await sendDm(alice, 'bob', 'new key, who dis')).status === 200, 'he sets up messages again with the new one');
+    }
 
     console.log(`\nAll ${passed} checks passed.`);
   } finally {

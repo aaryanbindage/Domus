@@ -47,6 +47,35 @@ const find = (token) => q.get(`SELECT a.*, u.username, u.display_name FROM appli
 
 r.use(express.urlencoded({ extended: false, limit: '2kb' }));
 
+// ---------------------------------------------------------------- private messages (asked for in routes/dm.js)
+// The link keeps working, so a guardian can change their mind at any time.
+const child = (token) => q.get("SELECT id, username, legal_name, dm_guardian_ok ok FROM users WHERE dm_guardian_token = ?", sha256(String(token)));
+r.get('/messages/:token', (req, res) => {
+  rateLimit(`guardian:${req.ip}`, 30, 10 * 60e3);
+  res.setHeader('Cache-Control', 'no-store');
+  const u = child(req.params.token);
+  if (!u) return res.status(404).send(page('Link not valid', '<h1>This link is not valid</h1><p>It may have been replaced by a newer email. Use the most recent link you received.</p>'));
+  res.send(page('Private messages', `
+    <h1>Private messages for ${esc(u.legal_name)}</h1>
+    <p>Messages are currently <b class="${u.ok ? 'ok' : 'bad'}">${u.ok ? 'on' : 'off'}</b> for @${esc(u.username)}.</p>
+    <h2>If you allow them</h2>
+    <ul><li>Any citizen of ${esc(NATION.short)}, including adults, can write to ${esc(u.legal_name)}, and they can write to others.</li>
+      <li>Messages are end-to-end encrypted: <b>neither you nor ${esc(NATION.short)} can read them</b>, unless ${esc(u.legal_name)} shows you or reports one.</li>
+      <li>They can block anyone, and report a message to officials.</li></ul>
+    <p>Please talk with them about not sharing personal information and telling you if a message makes them uncomfortable.</p>
+    <form method="post"><div class="row"><button class="primary" name="choice" value="allow">Allow messages</button><button name="choice" value="refuse">Keep messages off</button></div></form>`));
+});
+r.post('/messages/:token', (req, res) => {
+  rateLimit(`guardian:${req.ip}`, 30, 10 * 60e3);
+  res.setHeader('Cache-Control', 'no-store');
+  const u = child(req.params.token);
+  if (!u || !['allow', 'refuse'].includes(req.body.choice)) return res.redirect(303, req.originalUrl);
+  const allow = req.body.choice === 'allow';
+  q.run('UPDATE users SET dm_guardian_ok = ? WHERE id = ?', allow ? 1 : 0, u.id);
+  audit(u.id, allow ? 'dm_guardian_allowed' : 'dm_guardian_refused', null);
+  res.send(page('Saved', `<h1 class="ok">Saved</h1><p>Private messages are now <b>${allow ? 'on' : 'off'}</b> for @${esc(u.username)}. Open this link again whenever you want to change that.</p>`));
+});
+
 r.get('/:token', (req, res) => {
   rateLimit(`guardian:${req.ip}`, 30, 10 * 60e3);
   const a = find(req.params.token);

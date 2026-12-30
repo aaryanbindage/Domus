@@ -114,7 +114,7 @@ async function keys(el) {
 async function reports(el) {
   const list = await api.get('/api/admin/reports');
   const link = (r) => (r.kind === 'post' && r.target ? `#/forum/t/${r.target.thread_id}` : r.kind === 'thread' ? `#/forum/t/${r.target_id}` : r.kind === 'listing' ? `#/market/l/${r.target_id}` : r.target ? `#/citizen/${r.target.username}` : '#/');
-  mount(el, list.length ? html`<div class="stack">${list.map((r) => html`<div class="card"><div class="card-head"><div><span class="badge">${r.kind}</span> reported by @${r.reporter} · ${ago(r.created_at)}</div><a class="small" href="${link(r)}">Open ${icon('arrow')}</a></div>
+  mount(el, list.length ? html`<div class="stack">${list.map((r) => html`<div class="card"><div class="card-head"><div><span class="badge">${r.kind === 'dm' ? 'private message' : r.kind}</span> reported by @${r.reporter} · ${ago(r.created_at)}</div><a class="small" href="${link(r)}">Open ${icon('arrow')}</a></div>
     <div class="pad stack tight"><div><b>Reason:</b> ${r.reason}</div>${r.target ? html`<div class="secure-summary small">${r.target.title || r.target.body || ''} <span class="muted">— @${r.target.username}</span></div>` : html`<div class="small muted">Target no longer exists.</div>`}
     <div class="row"><button class="btn sm danger" data-resolve="${r.id}" data-action="remove">Remove content</button><button class="btn sm" data-resolve="${r.id}" data-action="dismiss">Dismiss</button></div></div></div>`)}</div>` : empty('No open reports.', 'flag'));
   el.querySelectorAll('[data-resolve]').forEach((b) => b.onclick = async () => { await api.post(`/api/admin/reports/${b.dataset.resolve}/resolve`, { action: b.dataset.action }); toast('Resolved', 'ok'); reports(el); });
